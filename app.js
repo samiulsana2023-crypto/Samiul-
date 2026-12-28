@@ -360,7 +360,9 @@ for(const h of data.routines){
  }catch(e){
   console.warn(e)
   if((seed||$('#snapshot'))&&!db){
-    data=validateBackup({aspire:1,data:JSON.parse(saved||seed?.textContent||'{"tasks":[],"routines":[],"mocks":[],"scores":[]}')})
+    // Standalone copies may run with IndexedDB blocked. Set up the same
+    // optional collections (including the Recycle Bin) as the saved planner.
+    data=normalise(validateBackup({aspire:1,data:JSON.parse(saved||seed?.textContent||'{"tasks":[],"routines":[],"mocks":[],"scores":[]}')}))
     nextId=nextTaskId()
     temporary=true
     stored=false
@@ -444,6 +446,12 @@ function actions(kind,editCall,deleteCall){
  return `<aside class="taskActions"><button type=button title="Edit ${kind}" aria-label="Edit ${kind}" onclick="${editCall}">${icon(6)}</button><button type=button class=remove title="Delete ${kind}" aria-label="Delete ${kind}" onclick="${deleteCall}">${binIcon}</button></aside>`
 }
 const limits=new Map()
+const emptyLists={
+ revDue:'You’re up to date with revisions.',
+ upcoming:'No upcoming revisions.',
+ completed:'No revisions completed yet.',
+ dailyRevisions:'No revisions for this date.'
+}
 function expandList(key){
  limits.set(key,(limits.get(key)||60)+60)
  render(false)
@@ -451,7 +459,7 @@ function expandList(key){
 function rows(a,dated=false,key='daily'){
  const limit=limits.get(key)||60
  const more=a.length>limit?'<button class=link onclick="expandList(\x27'+key+'\x27)">Show more ('+(a.length-limit)+' remaining)</button>':''
- return a.slice(0,limit).map(t=>`<div class="task ${t.done?'done':''}"><input type=checkbox aria-label="Complete ${esc(t.title)}" ${t.done?'checked':''} onchange="toggle(${t.id})"><div><strong>${esc(t.title)}</strong><br><em class="${t.subject}">${t.subject}</em><small>${t.round?'Review '+t.round+'/5 · ':''}${dated?'Due '+pretty(t.date)+' · ':t.rev?(t.date===today?'Today':t.date)+' · ':''}${t.min} min</small></div>${actions(t.rev?'revision':'target', 'edit('+t.id+')','deleteTask('+t.id+')')}</div>`).join('')+more||'<p>Nothing scheduled. Add a topic to get started.</p>'}
+ return a.slice(0,limit).map(t=>`<div class="task ${t.done?'done':''}"><input type=checkbox aria-label="Complete ${esc(t.title)}" ${t.done?'checked':''} onchange="toggle(${t.id})"><div><strong>${esc(t.title)}</strong><br><em class="${t.subject}">${t.subject}</em><small>${t.round?'Review '+t.round+'/5 · ':''}${dated?'Due '+pretty(t.date)+' · ':t.rev?(t.date===today?'Today':t.date)+' · ':''}${t.min} min</small></div>${actions(t.rev?'revision':'target', 'edit('+t.id+')','deleteTask('+t.id+')')}</div>`).join('')+more||'<p>'+(emptyLists[key]||'Nothing scheduled. Add a topic to get started.')+'</p>'}
 function toggle(id){
  const t=taskIndex.byId.get(id)
  t.done=!t.done
@@ -770,6 +778,48 @@ function indexTasks(){
    if(!t.done&&t.date<=today)taskIndex[t.rev?'due':'pending'].push(t)
  }
 }
+function hero(tasks,total){
+ const start=day<='9999-12-02' && total===0 && !data.routines.length && !data.notes.length && !data.sessions.length && !data.mocks.length && !data.scores.length
+ const left=tasks.filter(t=>!t.done)
+ return `<div class="hero ${start?'firstUse':''}">
+  <aside>${icon(1)}${start?'UPSC study planner':'Aspire'} · ${pretty(day)}</aside>
+  <h1>${start?'Plan your study day':day===today?'Welcome back!':'Study plan'}</h1>
+  <p>${start?'Add a topic and Aspire will schedule five revisions.':left.length+' study target'+(left.length===1?'':'s')+' remaining · '+duration(mins(left))+' planned'}</p>
+  ${start?'<div class=quick><button onclick="edit()">Add first target</button><button onclick="examplePlan()">See example</button></div>':''}
+ </div>`
+}
+function examplePlan(){
+ const sample='Fundamental Rights'
+ d.innerHTML=`<div class=row><h2>One topic, five revisions</h2><button onclick="d.close()">Close</button></div>
+ <p>Study <strong>${sample}</strong> for 30 minutes on ${pretty(day)}. Here is when Aspire will bring it back.</p>
+ <ol class=rounds>${gaps.map((gap,i)=>`<li><span>Review ${i+1}</span><strong>${pretty(reviewDate(day,i+1))}</strong><span>+${gap} ${gap===1?'day':'days'}</span></li>`).join('')}</ol>
+ <p>You can change the topic or date before saving.</p>
+ <button class=primary id=useExample>Try this target</button>`
+ d.querySelector('#useExample').onclick=()=>{
+   d.close()
+   edit()
+   const topic=d.querySelector('[name=topic]')
+   topic.value=sample
+   topic.select()
+ }
+ d.showModal()
+}
+const projectURL='https://github.com/samiulsana2023-crypto/Samiul-'
+function sharePlanner(){
+ // Never copy a downloaded file URL, a personal backup or the current query string.
+ const url=location.protocol==='https:'&&!seed&&!$('#snapshot')?new URL('./',location.href).href:projectURL
+ d.innerHTML=`<div class=row><h2>Share Aspire</h2><button onclick="d.close()">Close</button></div>
+ <p>Only the public link is shared. Your targets, notes and backups stay on this device.</p>
+ <input id=shareAddress readonly aria-label="Public link">
+ <div class=row><button class=primary id=copyAddress>Copy link</button><span role=status id=copyResult></span></div>`
+ const field=d.querySelector('#shareAddress')
+ field.value=url
+ d.querySelector('#copyAddress').onclick=async()=>{
+   try{await navigator.clipboard.writeText(url);d.querySelector('#copyResult').textContent='Link copied'}
+   catch{field.select();d.querySelector('#copyResult').textContent='Select Copy on your device.'}
+ }
+ d.showModal()
+}
 function render(changed=true){
 data.notes??=[]
 data.sessions??=[]
@@ -789,16 +839,20 @@ let daily=(byDay.get(day)||[]).filter(t=>t.rev)
 let habits=routinesOn(day)
 let routineRows=habits.map(h=>`<div class="task ${h.done?'done':''}"><input type=checkbox aria-label="Complete ${esc(h.title)}" ${h.done?'checked':''} onchange="markRoutine(${h.id},this.checked)"><div><strong style="overflow-wrap:anywhere">${esc(h.title)}</strong></div>${actions('daily task','addRoutine('+h.id+')','stopRoutine('+h.id+')')}</div>`).join('')||'<p>No must-dos for this date.</p>'
 routine=`<section class=revisions><div class=row><h2><span aria-hidden=true class=sticker>✅</span>Daily must-do</h2><button class=link onclick="addRoutine()">＋ Add task</button></div><p class=spacing>Only for ${pretty(day)} · Starts fresh each day</p><div class=revisionBody><div>${routineRows}</div><div class=ring style="background:conic-gradient(#3e60dc ${percent(habits)}%,#edf0fa 0)"><div><b>${percent(habits)}%</b><small>${done(habits)}/${habits.length} done</small></div></div></div></section>`
-revisions=`<section class=revisions><div class=row><h2><span aria-hidden=true class=sticker>📆</span>Daily revisions</h2><button class=link onclick="edit(null,true)">＋ Add revision</button></div><p class=spacing>Spaced repetition · 1, 3, 6, 14 and 29 days after each target</p><div class=revisionBody><div>${rows(daily)}</div><div class=ring style="background:conic-gradient(#3e60dc ${percent(daily)}%,#edf0fa 0)"><div><b>${percent(daily)}%</b><small>${done(daily)}/${daily.length} done</small></div></div></div>${page===0?'<button class=link onclick="go(2)">View all revisions</button>':''}</section>`
+revisions=`<section class=revisions><div class=row><h2><span aria-hidden=true class=sticker>📆</span>Daily revisions</h2><button class=link onclick="edit(null,true)">＋ Add revision</button></div><p class=spacing>Spaced repetition · 1, 3, 6, 14 and 29 days after each target</p><div class=revisionBody><div>${rows(daily,false,'dailyRevisions')}</div><div class=ring style="background:conic-gradient(#3e60dc ${percent(daily)}%,#edf0fa 0)"><div><b>${percent(daily)}%</b><small>${done(daily)}/${daily.length} done</small></div></div></div>${page===0?'<button class=link onclick="go(2)">View all revisions</button>':''}</section>`
 }
-main.innerHTML=[()=>`<div class=hero><aside>${icon(1)}Aspire · ${pretty(day)}</aside><h1>${day===today?'Welcome back!':'Study plan'}</h1><p>${a.length-done(a)} study targets remaining · ${duration(mins(a.filter(t=>!t.done)))} planned</p></div>${calendar()}<div class=grid><div>${targets}${revisions}${routine}</div><div>${notesPanel()}${studyPanel()}</div></div>`,
+main.innerHTML=[()=>`${hero(a,data.tasks.length)}${calendar()}<div class=grid><div>${targets}${revisions}${routine}</div><div>${notesPanel()}${studyPanel()}</div></div>`,
 ()=>`<h1><span aria-hidden=true class=sticker>📚</span>Study planner</h1>${calendar()}<p>${done(a)} of ${a.length} targets completed · ${duration(mins(a))} planned</p>${targets}${revisions}${routine}`,
 ()=>`<section><div class=row><h2><span aria-hidden=true class=sticker>📆</span>Revision · ${due.length} due</h2><button class=primary onclick="edit()">＋ Add revision</button></div>${rows(due,true,'revDue')||''}<h3><span aria-hidden=true class=sticker>🔜</span>Upcoming</h3>${rows(r.filter(t=>!t.done&&t.date>today),true,'upcoming')}<h3>Completed</h3>${rows(r.filter(t=>t.done).reverse(),true,'completed')}</section>`,
 ()=>`<h1><span aria-hidden=true class=sticker>📝</span>Mock tests</h1><section style="overflow-wrap:anywhere"><div class=row style="flex-wrap:wrap"><h2><span aria-hidden=true class=sticker>📝</span>My test schedule</h2><button class=primary onclick="mockForm()">＋ Add test</button></div>${mockList()}</section><h2><span aria-hidden=true class=sticker>✍️</span>Prelims practice</h2><p>Original mini tests · 5 minutes each · One point per correct answer, no penalty.</p>${tests.map(([n,q],i)=>`<section class=row><h2>${n} · ${q.length} questions</h2><button class=primary onclick="start(${i})">Start test</button></section>`).join('')}`,
 ()=>`<h1><span aria-hidden=true class=sticker>📊</span>Progress</h1><div class=grid>${studyPanel()}</div><div class=grid><section><h2><span aria-hidden=true class=sticker>📈</span>Last seven days</h2>${Array.from({length:7},(_,i)=>{let x=date(-i),b=(byDay.get(x)||[]).filter(t=>!t.rev);return `<p class=row>${x.slice(5)} <progress value="${percent(b)}" max=100></progress> ${done(b)}/${b.length}</p>`}).join('')}<small>By scheduled date. Time credited uses planned minutes for completed targets.</small></section><section><h2><span aria-hidden=true class=sticker>🎯</span>All study targets</h2>${stats(all)}<h3><span aria-hidden=true class=sticker>✅</span>Revisions completed · ${done(r)}</h3></section></div><section><h2><span aria-hidden=true class=sticker>✅</span>Daily must-do · Last seven days</h2>${Array.from({length:7},(_,i)=>{let x=date(-i),b=routinesOn(x);return `<p class=row>${x} <progress value="${percent(b)}" max=100></progress> ${done(b)}/${b.length}</p>`}).join('')}</section><section><h2><span aria-hidden=true class=sticker>🏆</span>Mock test history</h2>${data.scores.map(s=>'<p>'+esc(s)+'</p>').join('')||'<p>No tests taken yet.</p>'}</section>`,
 ()=>`<h1><span aria-hidden=true class=sticker>⏳</span>Due</h1><p>Unfinished work through ${pretty(today)}, oldest first.</p>
 <section><h2><span aria-hidden=true class=sticker>🎯</span>Targets due · ${pending.length}</h2>${pending.length?rows(pending,true,'targets'):'<p>No targets due.</p>'}</section>
-<section><h2><span aria-hidden=true class=sticker>📆</span>Revisions due · ${due.length}</h2>${due.length?rows(due,true,'reviews'):'<p>No revisions due.</p>'}</section>`][page]()+`<footer><span class=saveState role=status>${saveLabel()}</span></footer>`
+<section><h2><span aria-hidden=true class=sticker>📆</span>Revisions due · ${due.length}</h2>${due.length?rows(due,true,'reviews'):'<p>No revisions due.</p>'}</section>`][page]()+`<footer><span class=saveState role=status>${saveLabel()}</span>
+ <div class=projectLinks><button class=link onclick="sharePlanner()">Share Aspire</button>
+ ${seed||$('#snapshot')?'':'<a href="./docs/aspire-demo.mp4" target="_blank" rel="noopener noreferrer">Video guide</a>'}
+ <a href="${projectURL}/issues/new/choose" target="_blank" rel="noopener noreferrer">Give feedback</a>
+ <a href="${projectURL}" target="_blank" rel="noopener noreferrer">GitHub</a></div></footer>`
 
 }
 const same=(a,b)=>a.trim().toLowerCase().replace(/\s+/g,' ')===b.trim().toLowerCase().replace(/\s+/g,' ')
@@ -813,10 +867,9 @@ d.innerHTML=`<form><div class=row><h2>${id==null?'Add':'Edit'} ${t.rev?'revision
 if(!t.rev){
   const when=$('form').elements.when
   when.oninput=()=>{
-    $('#dates').textContent=when.value?gaps.map(n=>{
-      const x=new Date(when.value+'T12:00:00')
-      x.setDate(x.getDate()+n)
-      return x.toLocaleDateString('en-IN',{day:'numeric',month:'short'})
+    $('#dates').textContent=when.value&&when.validity.valid?gaps.map((_,i)=>{
+      const next=reviewDate(when.value,i+1)
+      return new Date(next+'T12:00:00').toLocaleDateString('en-IN',{day:'numeric',month:'short'})
     }).join(' · '):''
   }
   when.oninput()
@@ -1153,7 +1206,7 @@ async function checkOffline(label){
  try{
    if(!navigator.serviceWorker)throw Error()
    await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(reject,5000))])
-   const cache=await caches.open('aspire-shell-20')
+   const cache=await caches.open('aspire-shell-21')
    const entries=await Promise.all(['./','./app.js','./install.js','./offline.html','./hills.svg'].map(path=>cache.match(path)))
    if(!entries.every(entry=>entry?.ok))throw Error()
    label.textContent='✓ Ready offline in this browser'
