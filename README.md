@@ -59,6 +59,12 @@ node --test tests/planner.test.cjs
 
 Before sending a pull request, test in a fresh browser profile with fictional data. Check a target after a reload, its five revision dates, offline reopening and backup restoration.
 
-## Licence
+## Copyright and licence
 
-[MIT](LICENSE)
+Copyright © 2026 Aspire Study Planner contributors, including Samiul Sana for his original contributions.
+
+The [MIT License](LICENSE) covers this edition. You may copy, modify, distribute and sell it. Include the copyright and permission notices from LICENSE in all copies or substantial portions of the software.
+
+### Separate commercial editions
+
+Samiul Sana reserves all rights in his original additions developed separately for a proprietary edition, unless expressly licensed otherwise. Permission to use those additions must come from their rights holder or applicable law. This reservation does not limit anyone’s rights in the MIT-licensed code or change the terms of earlier releases.
